@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -10,8 +11,10 @@ using NzbDrone.Common.Extensions;
 using NzbDrone.Core.Download;
 using NzbDrone.Core.History;
 using NzbDrone.Core.MediaFiles;
+using NzbDrone.Core.MediaFiles.Commands;
 using NzbDrone.Core.MediaFiles.EpisodeImport;
 using NzbDrone.Core.MediaFiles.Events;
+using NzbDrone.Core.Messaging.Commands;
 using NzbDrone.Core.Messaging.Events;
 using NzbDrone.Core.Parser.Model;
 using NzbDrone.Core.Profiles.Qualities;
@@ -372,6 +375,41 @@ namespace NzbDrone.Core.Test.MediaFiles.EpisodeImport
             Subject.Import(new List<ImportDecision> { _approvedDecisions.First() }, true, _downloadClientItem);
 
             Mocker.GetMock<IMediaFileService>().Verify(v => v.Add(It.Is<EpisodeFile>(c => c.OriginalFilePath == $"{name}\\subfolder\\{name}.mkv".AsOsAgnostic())));
+        }
+
+        [Test]
+        public void should_rescan_series_if_adding_file_to_database_fails()
+        {
+            var firstDecision = _approvedDecisions.First();
+
+            Mocker.GetMock<IMediaFileService>()
+                  .Setup(s => s.Add(It.IsAny<EpisodeFile>()))
+                  .Throws(new Exception("Database is locked"));
+
+            var result = Subject.Import(new List<ImportDecision> { firstDecision }, true);
+
+            result.Should().ContainSingle(i => i.Result == ImportResultType.Skipped);
+
+            Mocker.GetMock<IManageCommandQueue>()
+                  .Verify(v => v.Push(It.Is<RescanSeriesCommand>(c => c.SeriesId == firstDecision.LocalEpisode.Series.Id), It.IsAny<CommandPriority>(), It.IsAny<CommandTrigger>()), Times.Once());
+        }
+
+        [Test]
+        public void should_publish_EpisodeImportFailedEvent_if_adding_file_to_database_fails()
+        {
+            var firstDecision = _approvedDecisions.First();
+
+            Mocker.GetMock<IMediaFileService>()
+                  .Setup(s => s.Add(It.IsAny<EpisodeFile>()))
+                  .Throws(new Exception("Database is locked"));
+
+            Subject.Import(new List<ImportDecision> { firstDecision }, true);
+
+            Mocker.GetMock<IEventAggregator>()
+                  .Verify(v => v.PublishEvent(It.IsAny<EpisodeImportFailedEvent>()), Times.Once());
+
+            Mocker.GetMock<IEventAggregator>()
+                  .Verify(v => v.PublishEvent(It.IsAny<EpisodeImportedEvent>()), Times.Never());
         }
 
         [Test]

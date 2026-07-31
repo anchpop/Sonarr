@@ -218,7 +218,14 @@ namespace NzbDrone.Core.MediaFiles.EpisodeImport
                 catch (Exception e)
                 {
                     _logger.Warn(e, "Couldn't import episode " + localEpisode);
+                    _eventAggregator.PublishEvent(new EpisodeImportFailedEvent(e, localEpisode, newDownload, downloadClientItem));
+
                     importResults.Add(new ImportResult(importDecision, "Failed to import episode"));
+
+                    // The file may have been moved into the series folder before the failure (e.g. the
+                    // database insert failed after the move), leaving a file on disk that isn't tracked,
+                    // rescan the series so it's picked up instead of being orphaned.
+                    _commandQueueManager.Push(new RescanSeriesCommand(localEpisode.Series.Id));
                 }
             }
 
